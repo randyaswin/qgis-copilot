@@ -320,7 +320,7 @@ def main():
             if method == "initialize":
                 res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
                        "capabilities": {"tools": {}},
-                       "serverInfo": {"name": "qgis_copilot", "version": "1.1.8"}}
+                       "serverInfo": {"name": "qgis_copilot", "version": "1.1.9"}}
             elif method == "ping":
                 res = {}
             elif method == "tools/list":

@@ -4,7 +4,7 @@ qgisMinimumVersion=3.34
 qgisMaximumVersion=4.99
 description=Autonomous AI cartography and spatial analysis copilot driven via Model Context Protocol (MCP) and AI CLIs.
 about=Connects QGIS to autonomous AI agents (Google Antigravity agy, Claude Code, Gemini CLI, OpenAI Codex) via the Model Context Protocol (MCP). Features 72 deep QGIS tools (STAC, COG streaming, Overture Maps DuckDB spatial SQL, 440+ Processing algorithms, cartographic styling, sampling grid classification, GCP Helmert georeferencing, vector graphic/QR generation, alpha-numeric reference grids, and themed + A3 folded booklet print layouts) paired with 61 GIS domain skills.
-version=1.1.8
+version=1.1.9
 author=M. Randy Aswin
 email=mrandyaswin@gmail.com
 homepage=https://github.com/randyaswin/qgis-copilot
@@ -16,7 +16,12 @@ experimental=False
 deprecated=False
 has_processing_provider=False
 icon=icon.svg
-changelog=1.1.8:
+changelog=1.1.9:
+    - Windows & Claude Code fixes (#1): write long prompts to a temp file via --append-system-prompt-file (Claude Code) and --message-file (Aider) on Windows to avoid CreateProcess/cmd.exe command-line length limits, with automatic cleanup in CliRunner.
+    - Configurable & collision-free MCP server name: default MCP server name changed to extension identifier 'qgis_copilot' (customizable in Settings -> MCP Server Name), aligned across registration, --allowedTools / --allowed-mcp-server-names, and stream-json tool filtering.
+    - Standalone Python discovery for MCP registration: added paths.get_standalone_python_executable() so mcp_bridge.py prefers a system/standalone Python interpreter instead of OSGeo4W/bin/python3.exe outside QGIS.
+    - Security hardening & documentation: pass --disallowedTools for local shell/file tools when Auto-approve Tool Calls is disabled in Claude Code, and document MCP setup and permissions in README.md.
+1.1.8:
     - Security & QA cleanup: resolved Bandit B112 finding in layout_tools.py (add_map_reference_grid CRS transform logging) cleanly with zero scanner issues across all 21 plugin files.
     - Includes all v1.1.7 features: item rotation (0/90/180/270), generate_layout_graphic (QR codes, curved ribbons, numbered tourist pins/icons, stepped tabs, multi-column directory cards), add_map_reference_grid, and tourist_map_a3 / stepped_booklet_a3 A3 booklet layouts.
 1.1.7:
