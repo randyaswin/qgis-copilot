@@ -6,6 +6,7 @@ import random
 import re
 import shutil
 import subprocess  # nosec B404
+import sys
 import time
 import uuid
 
@@ -20,7 +21,9 @@ from qgis.core import Qgis, QgsProject
 
 from . import tools
 from .runner import (
-    ADAPTERS, CliRunner, available, get_cli_models, ModelDiscoveryThread, _CLI_MODELS_CACHE, find_cli_bin
+    ADAPTERS, CliRunner, available, get_cli_models, ModelDiscoveryThread, _CLI_MODELS_CACHE,
+    find_cli_bin, DEFAULT_MCP_SERVER_NAME, build_register_argv, get_mcp_server_name,
+    sanitize_mcp_server_name,
 )
 from .skills import REGISTRY
 from .skills_dialog import SkillsDialog
@@ -1556,7 +1559,14 @@ class AgentDock(QDockWidget):
         act_outdir.setToolTip(f"Change output folder (Current: {out_path})")
         act_outdir.triggered.connect(self._choose_outdir)
 
-        act_reg = self.settings_menu.addAction("⚡ Register MCP with CLI")
+        mcp_name = self._get_mcp_server_name()
+        act_mcp_name = self.settings_menu.addAction(f"🏷️ MCP Server Name ({mcp_name})...")
+        act_mcp_name.setToolTip(
+            f"Customize the MCP server name used when registering and filtering tools (default: '{DEFAULT_MCP_SERVER_NAME}')"
+        )
+        act_mcp_name.triggered.connect(self._configure_mcp_server_name)
+
+        act_reg = self.settings_menu.addAction(f"⚡ Register MCP with CLI ({mcp_name})")
         act_reg.triggered.connect(self._register)
 
         self.settings_menu.addSeparator()
@@ -1608,6 +1618,32 @@ class AgentDock(QDockWidget):
             self.outdir.setText(d)
             QSettings().setValue(SKEY + "outdir", d)
             self._build_settings_menu()
+
+    def _get_mcp_server_name(self):
+        return get_mcp_server_name()
+
+    def _configure_mcp_server_name(self):
+        cur = self._get_mcp_server_name()
+        val, ok = QInputDialog.getText(
+            self,
+            "MCP Server Name",
+            f"MCP server name registered with your AI CLI (default: '{DEFAULT_MCP_SERVER_NAME}').\n"
+            "Change this if you want a custom name or another server already uses it,\n"
+            "then run 'Register MCP with CLI' again:",
+            text=cur,
+        )
+        if ok:
+            cleaned = sanitize_mcp_server_name(val, fallback=DEFAULT_MCP_SERVER_NAME)
+            QSettings().setValue(SKEY + "mcp_server_name", cleaned)
+            self._build_settings_menu()
+            t = theme.get_theme()
+            self._append_html(
+                f"<div style='margin: 4px 0; padding: 5px 8px; background-color: {t['tool_out_bg']}; "
+                f"border: 1px solid {t['tool_out_border']}; border-radius: 4px; font-size: 11px; color: {t['tool_out_text']};'>"
+                f"🏷️ <b>MCP Server Name updated to:</b> <code>{html.escape(cleaned)}</code>. "
+                f"Use <b>Settings ➔ Register MCP with CLI ({html.escape(cleaned)})</b> if you have not registered this name yet."
+                f"</div>"
+            )
 
     def _on_action_btn_clicked(self):
         self._run()
@@ -2301,6 +2337,9 @@ class AgentDock(QDockWidget):
 
         ev_name = data.get("event")
         top_type = data.get("type")
+        mcp_name = self._get_mcp_server_name()
+        mcp_prefix = f"mcp__{mcp_name}__"
+        mcp_exact = f"mcp__{mcp_name}"
 
         # 2. Antigravity CLI (agy) / Gemini stream-json events
         if ev_name == "step_update":
@@ -2313,8 +2352,9 @@ class AgentDock(QDockWidget):
                 tname = su.get("tool_name") or su.get("tool_info", {}).get("name") or "tool"
                 # If tool is a direct QGIS MCP call, MCP server handles it directly
                 is_qgis_mcp = (
-                    tname.startswith("mcp__qgis")
-                    or (tname == "call_mcp_tool" and su.get("tool_info", {}).get("parameters", {}).get("ServerName") == "qgis")
+                    tname.startswith(mcp_prefix)
+                    or tname == mcp_exact
+                    or (tname == "call_mcp_tool" and su.get("tool_info", {}).get("parameters", {}).get("ServerName") == mcp_name)
                 )
                 if not is_qgis_mcp:
                     tid = f"step_{step_idx}_{tname}"
@@ -2356,7 +2396,7 @@ class AgentDock(QDockWidget):
                 elif cb_type == "tool_use":
                     tname = cb.get("name", "")
                     tid = cb.get("id", "")
-                    if not tname.startswith("mcp__qgis"):
+                    if not (tname.startswith(mcp_prefix) or tname == mcp_exact):
                         self._on_internal_tool_start(tool_id=tid, name=tname, args=cb.get("input", {}))
 
             elif cev_type == "content_block_delta":
@@ -2385,7 +2425,7 @@ class AgentDock(QDockWidget):
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     tname = b.get("name", "")
                     tid = b.get("id", "")
-                    if not tname.startswith("mcp__qgis") and tid not in self._active_internal_tools:
+                    if not (tname.startswith(mcp_prefix) or tname == mcp_exact) and tid not in self._active_internal_tools:
                         self._on_internal_tool_start(tool_id=tid, name=tname, args=b.get("input", {}))
 
         elif top_type == "user":
@@ -2631,7 +2671,9 @@ class AgentDock(QDockWidget):
         self._repaint_log()
 
     def _register(self):
-        argv = list(self._adapter()["register"])
+        mcp_name = self._get_mcp_server_name()
+        py_exec = paths.get_standalone_python_executable()
+        argv = build_register_argv(self.cli.currentData(), mcp_name=mcp_name, python_exe=py_exec)
         argv[0] = find_cli_bin(argv[0])
         try:
             r = subprocess.run(  # nosec B603
@@ -2643,12 +2685,25 @@ class AgentDock(QDockWidget):
                 **paths.get_subprocess_kwargs(),
             )
             msg = (r.stdout + r.stderr).strip() or "OK"
+            hints = []
+            if "already exists" in msg.lower():
+                hints.append(
+                    f"Server name '{mcp_name}' is already registered. Change it via Settings ➔ MCP Server Name (e.g. '{DEFAULT_MCP_SERVER_NAME}_2') if you do not want to overwrite the existing entry."
+                )
+            if sys.platform == "win32" and not paths._can_run_standalone_python(py_exec):
+                hints.append(
+                    f"Warning: '{py_exec}' could not run outside QGIS's environment. Install a standard Python 3 interpreter on PATH so the MCP bridge can start outside QGIS."
+                )
+            hint_html = "".join(
+                f"<div style='margin-top: 4px; color: #f59e0b;'>{html.escape(h)}</div>"
+                for h in hints
+            )
             t = theme.get_theme()
             self._append_html(
                 f"<table width='100%' cellpadding='0' cellspacing='0' style='margin: 4px 0;'>"
                 f"<tr><td>"
                 f"<div style='padding: 6px 10px; background-color: {t['tool_out_bg']}; border: 1px solid {t['tool_out_border']}; border-radius: 4px; font-size: 11px; color: {t['tool_out_text']};'>"
-                f"<b>Register MCP:</b> <code>{' '.join(argv)}</code><br><pre style='color: {t['meta_text']}; margin: 4px 0 0 0;'>{html.escape(msg)}</pre></div>"
+                f"<b>Register MCP:</b> <code>{html.escape(' '.join(argv))}</code><br><pre style='color: {t['meta_text']}; margin: 4px 0 0 0;'>{html.escape(msg)}</pre>{hint_html}</div>"
                 f"</td></tr>"
                 f"</table>"
             )
@@ -2991,7 +3046,8 @@ class AgentDock(QDockWidget):
             self.auto.isChecked(),
             model=selected_model,
             effort=selected_effort,
-            session_id=cli_sess_id or None
+            session_id=cli_sess_id or None,
+            mcp_name=self._get_mcp_server_name(),
         )
 
         s = QSettings()

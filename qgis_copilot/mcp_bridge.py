@@ -2,8 +2,8 @@
 """Stdio MCP server that forwards tool calls to the running QGIS Copilot plugin.
 
 Register once in any AI CLI, e.g.:
-    claude mcp add qgis python3 /path/to/mcp_bridge.py
-    agy    mcp add qgis python3 /path/to/mcp_bridge.py
+    claude mcp add qgis_copilot python3 /path/to/mcp_bridge.py
+    agy    mcp add qgis_copilot python3 /path/to/mcp_bridge.py
 Pure stdlib, no QGIS imports. Reads ~/.qgis_ai_agent/endpoint.json on each call,
 so it keeps working across QGIS restarts.
 """
@@ -320,7 +320,7 @@ def main():
             if method == "initialize":
                 res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", "2025-06-18"),
                        "capabilities": {"tools": {}},
-                       "serverInfo": {"name": "qgis-ai-agent", "version": "1.1.3"}}
+                       "serverInfo": {"name": "qgis_copilot", "version": "1.1.8"}}
             elif method == "ping":
                 res = {}
             elif method == "tools/list":

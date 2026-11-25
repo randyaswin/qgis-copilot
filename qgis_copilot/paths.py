@@ -382,6 +382,142 @@ def get_python_executable():
     return exe or "python3"
 
 
+def _is_qgis_bundled_python(path):
+    """Returns True if path appears to live inside a QGIS or OSGeo4W installation."""
+    if not path:
+        return False
+    norm = os.path.normcase(os.path.abspath(path))
+    if "osgeo4w" in norm or os.sep + "qgis" in norm or ".app" + os.sep in norm:
+        return True
+    roots = [os.environ.get("OSGEO4W_ROOT")]
+    for r in (sys.prefix, sys.exec_prefix):
+        if r:
+            nr = os.path.normcase(os.path.abspath(r))
+            if sys.platform == "win32" or "osgeo4w" in nr or "qgis" in nr or ".app" in nr:
+                roots.append(r)
+    for root in roots:
+        if root:
+            norm_root = os.path.normcase(os.path.abspath(root))
+            if norm.startswith(norm_root + os.sep) or norm == norm_root:
+                return True
+    return False
+
+
+def _can_run_standalone_python(py_path):
+    """Verify that a Python interpreter can start and import stdlib outside QGIS's environment."""
+    if not py_path or not os.path.isfile(py_path) or _is_windows_store_stub(py_path):
+        return False
+    clean_env = dict(os.environ)
+    for var in (
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "PYTHONEXECUTABLE",
+        "OSGEO4W_ROOT",
+        "QGIS_PREFIX_PATH",
+        "QGIS_PLUGINPATH",
+        "VIRTUAL_ENV",
+    ):
+        clean_env.pop(var, None)
+    raw_path = clean_env.get("PATH", "")
+    if raw_path:
+        clean_env["PATH"] = os.pathsep.join(
+            p for p in raw_path.split(os.pathsep)
+            if p and not _is_qgis_bundled_python(p)
+        )
+    try:
+        res = subprocess.run(  # nosec B603
+            [py_path, "-c", "import encodings, json, socket"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3.0,
+            env=clean_env,
+            **get_subprocess_kwargs(),
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def get_standalone_python_executable():
+    """Resolve a Python interpreter capable of running mcp_bridge.py outside QGIS.
+
+    On Windows (OSGeo4W), bin/python3.exe fails outside the QGIS environment because
+    PYTHONHOME / platform libraries are unset when launched by an external AI CLI.
+    Prefer a standalone system Python interpreter and verify it launches cleanly with
+    QGIS/OSGeo4W environment variables stripped.
+    """
+    system_candidates = []
+    bundled_candidates = []
+
+    aug_env = get_augmented_path_env()
+    aug_path = aug_env.get("PATH", "")
+
+    for name in ("python3", "python"):
+        for search_path in (None, aug_path):
+            found = shutil.which(name, path=search_path) if search_path else shutil.which(name)
+            if found and not _is_windows_store_stub(found):
+                target = bundled_candidates if _is_qgis_bundled_python(found) else system_candidates
+                target.append(found)
+
+    if sys.platform == "win32":
+        win_patterns = []
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        prog_files = os.environ.get("ProgramFiles", "")
+        prog_files_x86 = os.environ.get("ProgramFiles(x86)", "")
+        if local_app:
+            win_patterns.append(os.path.join(local_app, "Programs", "Python", "Python*", "python.exe"))
+        if prog_files:
+            win_patterns.append(os.path.join(prog_files, "Python*", "python.exe"))
+        if prog_files_x86:
+            win_patterns.append(os.path.join(prog_files_x86, "Python*", "python.exe"))
+        win_patterns.append(os.path.join("C:\\", "Python*", "python.exe"))
+        for pat in win_patterns:
+            system_candidates.extend(sorted(glob.glob(pat), reverse=True))
+
+        # OSGeo4W apps/Python3xx/python.exe sits next to its Lib/ dir and often works standalone,
+        # unlike OSGeo4W/bin/python3.exe.
+        for root in (os.environ.get("OSGEO4W_ROOT"), sys.prefix, sys.exec_prefix):
+            if root:
+                bundled_candidates.extend(sorted(glob.glob(os.path.join(root, "apps", "Python*", "python.exe")), reverse=True))
+                bundled_candidates.extend(sorted(glob.glob(os.path.join(root, "apps", "Python*", "python3.exe")), reverse=True))
+    elif sys.platform == "darwin":
+        system_candidates.extend([
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3",
+        ])
+        system_candidates.extend(sorted(glob.glob("/Library/Frameworks/Python.framework/Versions/*/bin/python3"), reverse=True))
+    else:
+        system_candidates.extend([
+            "/usr/bin/python3",
+            "/usr/local/bin/python3",
+        ])
+
+    fallback_py = get_python_executable()
+    if fallback_py:
+        if _is_qgis_bundled_python(fallback_py):
+            bundled_candidates.append(fallback_py)
+        else:
+            system_candidates.append(fallback_py)
+
+    ordered = []
+    seen = set()
+    for cand in system_candidates + bundled_candidates:
+        if not cand:
+            continue
+        norm = os.path.normcase(os.path.abspath(cand))
+        if norm in seen or _is_windows_store_stub(cand) or not os.path.isfile(cand):
+            continue
+        seen.add(norm)
+        ordered.append(cand)
+
+    for cand in ordered:
+        if _can_run_standalone_python(cand):
+            return cand
+
+    return fallback_py or "python3"
+
+
 def get_extra_bin_paths():
     """Returns extra binary directories for AI CLIs across Linux, macOS, and Windows."""
     home = get_home_dir()
