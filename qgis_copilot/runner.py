@@ -12,13 +12,64 @@ import threading
 import time
 import uuid
 
-from qgis.PyQt.QtCore import QObject, QProcess, QProcessEnvironment, QThread, pyqtSignal
+from qgis.PyQt.QtCore import QObject, QProcess, QProcessEnvironment, QSettings, QThread, pyqtSignal
 
 from . import paths
 
 GUARD = os.path.join(os.path.dirname(__file__), "guard.py")
 BRIDGE = os.path.join(os.path.dirname(__file__), "mcp_bridge.py")
 PY = paths.get_python_executable()
+
+def sanitize_mcp_server_name(name, fallback="qgis_copilot"):
+    """Sanitize a user-configured MCP server identifier."""
+    raw = str(name or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", raw).strip("_-")
+    return cleaned or fallback
+
+
+DEFAULT_MCP_SERVER_NAME = sanitize_mcp_server_name(
+    os.path.basename(os.path.dirname(os.path.abspath(__file__))),
+    fallback="qgis_copilot",
+)
+CLAUDE_DISALLOWED_TOOLS = "Bash,PowerShell,Read,Edit,Write,MultiEdit,Glob,Grep"
+_WIN_PROMPT_ARG_LIMIT = 6000
+_POSIX_PROMPT_ARG_LIMIT = 100000
+_PROMPT_TEMP_PREFIX = "qgis_ai_prompt_"
+
+
+def get_mcp_server_name():
+    """Return the configured MCP server name (default: extension name 'qgis_copilot')."""
+    try:
+        val = QSettings().value("qgis_ai_agent/mcp_server_name", DEFAULT_MCP_SERVER_NAME)
+        return sanitize_mcp_server_name(val, fallback=DEFAULT_MCP_SERVER_NAME)
+    except Exception:
+        return DEFAULT_MCP_SERVER_NAME
+
+
+def _make_temp_prompt_file(content):
+    fd, fpath = tempfile.mkstemp(prefix=_PROMPT_TEMP_PREFIX, suffix=".md")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(content)
+    return fpath
+
+
+def _claude_prompt_args(p):
+    """Avoid Windows CreateProcess (32,767) and cmd.exe (8,191) command-line limits."""
+    limit = _WIN_PROMPT_ARG_LIMIT if sys.platform == "win32" else _POSIX_PROMPT_ARG_LIMIT
+    if len(p) <= limit:
+        return ["-p", p]
+    fpath = _make_temp_prompt_file(p)
+    return [
+        "--append-system-prompt-file", fpath,
+        "-p", "Execute the user request found at the end of the appended system prompt, following all its instructions.",
+    ]
+
+
+def _aider_prompt_args(p):
+    limit = _WIN_PROMPT_ARG_LIMIT if sys.platform == "win32" else _POSIX_PROMPT_ARG_LIMIT
+    if len(p) <= limit:
+        return ["--message", p]
+    return ["--message-file", _make_temp_prompt_file(p)]
 
 
 def find_cli_bin(bin_name):
@@ -718,12 +769,12 @@ class ModelDiscoveryThread(QThread):
             self.models_ready.emit(self.cli_name, models)
 
 
-# name -> run(prompt, continue, auto_approve, model, effort) -> argv, plus MCP registration command.
+# name -> run(prompt, continue, auto_approve, model, effort, session_id, mcp_name) -> argv, plus MCP registration command.
 ADAPTERS = {
     "agy (Antigravity CLI)": {
         "bin": "agy",
         "supports_effort": True,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ["agy"]
             + ([f"--conversation={session_id}"] if (cont and session_id) else (["-c"] if cont else []))
             + (["--dangerously-skip-permissions"] if auto else [])
@@ -732,39 +783,52 @@ ADAPTERS = {
             + ["--output-format", "stream-json"]
             + ["-p", p]
         ),
-        "register": ["agy", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["agy", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Claude Code": {
         "bin": "claude",
         "supports_effort": True,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ["claude"]
             + (["--resume", session_id] if (cont and session_id) else (["-c"] if cont else []))
-            + (["--dangerously-skip-permissions"] if auto else ["--allowedTools", "mcp__qgis"])
+            + (
+                ["--dangerously-skip-permissions"]
+                if auto
+                else [
+                    "--allowedTools",
+                    f"mcp__{sanitize_mcp_server_name(mcp_name if mcp_name is not None else get_mcp_server_name())}",
+                    "--disallowedTools",
+                    CLAUDE_DISALLOWED_TOOLS,
+                ]
+            )
             + (["--model", model] if (model and model.strip()) else [])
             + (["--effort", effort.lower()] if effort and effort.lower() != "default" else [])
             + ["--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-            + ["-p", p]
+            + _claude_prompt_args(p)
         ),
-        "register": ["claude", "mcp", "add", "--scope", "user", "qgis", PY, BRIDGE],
+        "register": ["claude", "mcp", "add", "--scope", "user", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Gemini CLI": {
         "bin": "gemini",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ["gemini"]
             + (["--resume", session_id] if (cont and session_id) else (["--resume", "latest"] if cont else (["--session-id", session_id] if session_id else [])))
-            + (["--yolo"] if auto else ["--allowed-mcp-server-names", "qgis"])
+            + (
+                ["--yolo"]
+                if auto
+                else ["--allowed-mcp-server-names", sanitize_mcp_server_name(mcp_name if mcp_name is not None else get_mcp_server_name())]
+            )
             + (["-m", model] if (model and model.strip()) else [])
             + ["--output-format", "stream-json"]
             + ["-p", p]
         ),
-        "register": ["gemini", "mcp", "add", "--scope", "user", "qgis", PY, BRIDGE],
+        "register": ["gemini", "mcp", "add", "--scope", "user", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Codex CLI": {
         "bin": "codex",
         "supports_effort": True,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             (["codex", "exec", "resume", session_id] if (cont and session_id) else (["codex", "exec", "resume", "--last"] if cont else ["codex", "exec"]))
             + (["--full-auto", "--skip-git-repo-check"] if auto else ["--skip-git-repo-check"])
             + (["-m", model] if (model and model.strip()) else [])
@@ -772,36 +836,36 @@ ADAPTERS = {
             + ["--json"]
             + [p]
         ),
-        "register": ["codex", "mcp", "add", "qgis", "--", PY, BRIDGE],
+        "register": ["codex", "mcp", "add", DEFAULT_MCP_SERVER_NAME, "--", PY, BRIDGE],
     },
     "GitHub Copilot CLI": {
         "bin": "copilot",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("copilot")] if is_bin_available("copilot") else [find_cli_bin("gh"), "copilot"])
             + (["--resume", session_id] if (cont and session_id) else (["--continue"] if cont else []))
             + (["--yolo"] if auto else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["-p", p]
         ),
-        "register": ["copilot", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["copilot", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "OpenCode": {
         "bin": "opencode",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ["opencode"]
             + (["--session", session_id] if (cont and session_id) else (["-c"] if cont else []))
             + (["--auto"] if auto else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["--prompt", p]
         ),
-        "register": ["opencode", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["opencode", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "DeepSeek / Hermes CLI": {
         "bin": "deepseek",
         "supports_effort": True,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("deepseek") or find_cli_bin("hermes") or "deepseek"])
             + (["--resume", session_id] if (cont and session_id) else (["--continue"] if cont else []))
             + (["--yolo"] if auto else [])
@@ -809,66 +873,100 @@ ADAPTERS = {
             + (["--reasoning", effort.lower()] if effort and effort.lower() != "default" else [])
             + ["-z", p]
         ),
-        "register": ["deepseek", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["deepseek", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Cursor Agent": {
         "bin": "cursor-agent",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("cursor-agent") or find_cli_bin("cursor") or "cursor-agent"])
             + (["--resume", session_id] if (cont and session_id) else (["-c"] if cont else []))
             + (["--auto"] if auto else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["-p", p]
         ),
-        "register": ["cursor-agent", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["cursor-agent", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Qwen Code": {
         "bin": "qwen",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("qwen") or find_cli_bin("qwen-code") or "qwen"])
             + (["-c"] if cont else [])
             + (["--yolo"] if auto else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["-p", p]
         ),
-        "register": ["qwen", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["qwen", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Trae CLI": {
         "bin": "trae",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("trae") or find_cli_bin("traecli") or "trae"])
             + (["-c"] if cont else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["-p", p]
         ),
-        "register": ["trae", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["trae", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Kimi Code": {
         "bin": "kimi",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ([find_cli_bin("kimi") or find_cli_bin("kimi-cli") or "kimi"])
             + (["-c"] if cont else [])
             + (["--model", model] if (model and model.strip()) else [])
             + ["-p", p]
         ),
-        "register": ["kimi", "mcp", "add", "qgis", PY, BRIDGE],
+        "register": ["kimi", "mcp", "add", DEFAULT_MCP_SERVER_NAME, PY, BRIDGE],
     },
     "Aider": {
         "bin": "aider",
         "supports_effort": False,
-        "run": lambda p, cont, auto, model=None, effort=None, session_id=None: (
+        "run": lambda p, cont, auto, model=None, effort=None, session_id=None, mcp_name=None: (
             ["aider", "--no-git", "--no-auto-commits"]
             + (["--yes"] if auto else [])
             + (["--model", model] if (model and model.strip()) else [])
-            + ["--message", p]
+            + _aider_prompt_args(p)
         ),
         "register": ["aider"],
     },
 }
+
+
+def build_register_argv(cli_name, mcp_name=None, python_exe=None):
+    """Build the MCP registration argv using a standalone Python executable and configured server name."""
+    sname = sanitize_mcp_server_name(mcp_name if mcp_name is not None else get_mcp_server_name())
+    py_exec = python_exe or paths.get_standalone_python_executable()
+
+    if cli_name == "agy (Antigravity CLI)":
+        return ["agy", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Claude Code":
+        return ["claude", "mcp", "add", "--scope", "user", sname, py_exec, BRIDGE]
+    if cli_name == "Gemini CLI":
+        return ["gemini", "mcp", "add", "--scope", "user", sname, py_exec, BRIDGE]
+    if cli_name == "Codex CLI":
+        return ["codex", "mcp", "add", sname, "--", py_exec, BRIDGE]
+    if cli_name == "GitHub Copilot CLI":
+        base = [find_cli_bin("copilot")] if is_bin_available("copilot") else [find_cli_bin("gh"), "copilot"]
+        return base + ["mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "DeepSeek / Hermes CLI":
+        return [find_cli_bin("deepseek") or find_cli_bin("hermes") or "deepseek", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Cursor Agent":
+        return [find_cli_bin("cursor-agent") or find_cli_bin("cursor") or "cursor-agent", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Qwen Code":
+        return [find_cli_bin("qwen") or find_cli_bin("qwen-code") or "qwen", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Trae CLI":
+        return [find_cli_bin("trae") or find_cli_bin("traecli") or "trae", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Kimi Code":
+        return [find_cli_bin("kimi") or find_cli_bin("kimi-cli") or "kimi", "mcp", "add", sname, py_exec, BRIDGE]
+    if cli_name == "Aider":
+        return ["aider"]
+
+    adapter = ADAPTERS.get(cli_name, {})
+    bin_name = adapter.get("bin", cli_name)
+    return [bin_name, "mcp", "add", sname, py_exec, BRIDGE]
 
 
 def is_bin_available(bin_name):
@@ -995,6 +1093,7 @@ class CliRunner(QObject):
         super().__init__(parent)
         self.proc = None
         self._current_pid_file = None
+        self._temp_prompt_files = []
         self._stopping = False
 
     def running(self):
@@ -1007,6 +1106,15 @@ class CliRunner(QObject):
             except Exception:  # nosec B110
                 pass
         self._current_pid_file = None
+
+    def _cleanup_temp_files(self):
+        for fpath in self._temp_prompt_files:
+            if fpath and os.path.exists(fpath):
+                try:
+                    os.remove(fpath)
+                except Exception:  # nosec B110
+                    pass
+        self._temp_prompt_files = []
 
     def _dispose_proc(self):
         proc = self.proc
@@ -1025,15 +1133,33 @@ class CliRunner(QObject):
 
     def _on_finished(self, code, _status=None):
         self._cleanup_pid_file()
+        self._cleanup_temp_files()
         if self._stopping:
             return
         self.finished.emit(code)
+
+    def _on_error_occurred(self, err):
+        self.output.emit(f"\n[process error: {err}]\n")
+        if err == QProcess.ProcessError.FailedToStart and not self._stopping:
+            self._cleanup_pid_file()
+            self._cleanup_temp_files()
+            self.finished.emit(-1)
 
     def start(self, argv, cwd):
         if self.running():
             raise RuntimeError("An agent is already running")
         self._dispose_proc()
+        self._cleanup_temp_files()
         self._stopping = False
+
+        # Track temporary prompt files generated by adapters for cleanup on finish/stop
+        temp_dir = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+        for arg in argv:
+            if isinstance(arg, str) and os.path.basename(arg).startswith(_PROMPT_TEMP_PREFIX):
+                norm_arg = os.path.normcase(os.path.abspath(arg))
+                if norm_arg.startswith(temp_dir) and arg not in self._temp_prompt_files:
+                    self._temp_prompt_files.append(arg)
+
         self.proc = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("NO_COLOR", "1")
@@ -1054,7 +1180,7 @@ class CliRunner(QObject):
         self.proc.readyReadStandardOutput.connect(
             lambda: self.proc and self.output.emit(bytes(self.proc.readAllStandardOutput()).decode(errors="replace")))
         self.proc.finished.connect(self._on_finished)
-        self.proc.errorOccurred.connect(lambda e: self.output.emit(f"\n[process error: {e}]\n"))
+        self.proc.errorOccurred.connect(self._on_error_occurred)
 
         bin_exec = find_cli_bin(argv[0])
         # Wrap CLI invocation with guard.py to guarantee termination if QGIS closes or crashes
@@ -1108,3 +1234,4 @@ class CliRunner(QObject):
 
         self._dispose_proc()
         self._cleanup_pid_file()
+        self._cleanup_temp_files()

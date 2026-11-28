@@ -775,6 +775,43 @@ from qgis_copilot import runner as _runner
 assert any("Agent Orchestration" in lbl and val == "gemini-pro-orchestrator-g1-pro"
            for lbl, val in _runner.DEFAULT_ADAPTER_MODELS["agy (Antigravity CLI)"]), "Missing Agent Orchestration in DEFAULT_ADAPTER_MODELS"
 
+# Issue #1 regressions: standalone Python for MCP bridge, configurable MCP server name,
+# Claude Code --disallowedTools when auto=False, and Windows prompt-file fallback + cleanup.
+_standalone_py = paths.get_standalone_python_executable()
+assert _standalone_py and os.path.isfile(_standalone_py) and paths._can_run_standalone_python(_standalone_py), f"Bad standalone PY: {_standalone_py}"
+assert _runner.DEFAULT_MCP_SERVER_NAME == "qgis_copilot", _runner.DEFAULT_MCP_SERVER_NAME
+assert _runner.sanitize_mcp_server_name("  qgis-copilot! ") == "qgis-copilot"
+assert _runner.sanitize_mcp_server_name("   ") == "qgis_copilot"
+_reg_claude = _runner.build_register_argv("Claude Code", python_exe="/usr/bin/python3")
+assert _reg_claude == ["claude", "mcp", "add", "--scope", "user", "qgis_copilot", "/usr/bin/python3", _runner.BRIDGE], _reg_claude
+_claude_safe_argv = _runner.ADAPTERS["Claude Code"]["run"]("short prompt", False, False)
+assert "--allowedTools" in _claude_safe_argv and "mcp__qgis_copilot" in _claude_safe_argv, _claude_safe_argv
+assert "--disallowedTools" in _claude_safe_argv and _runner.CLAUDE_DISALLOWED_TOOLS in _claude_safe_argv, _claude_safe_argv
+_gem_safe_argv = _runner.ADAPTERS["Gemini CLI"]["run"]("short prompt", False, False, mcp_name="qgis_copilot_custom")
+assert "--allowed-mcp-server-names" in _gem_safe_argv and "qgis_copilot_custom" in _gem_safe_argv, _gem_safe_argv
+
+_orig_plat = _runner.sys.platform
+_tmp_prompt_file = None
+try:
+    _runner.sys.platform = "win32"
+    _long_prompt = "X" * 12000
+    _win_argv = _runner.ADAPTERS["Claude Code"]["run"](_long_prompt, False, True)
+    assert "--append-system-prompt-file" in _win_argv, _win_argv
+    _idx_pf = _win_argv.index("--append-system-prompt-file") + 1
+    _tmp_prompt_file = _win_argv[_idx_pf]
+    assert os.path.isfile(_tmp_prompt_file), f"Missing temp prompt file: {_tmp_prompt_file}"
+    assert open(_tmp_prompt_file, encoding="utf-8").read() == _long_prompt
+    _p_idx = _win_argv.index("-p") + 1
+    assert len(_win_argv[_p_idx]) < 200, _win_argv[_p_idx]
+    _cli_r = _runner.CliRunner()
+    _cli_r._temp_prompt_files.append(_tmp_prompt_file)
+    _cli_r._cleanup_temp_files()
+    assert not os.path.exists(_tmp_prompt_file), "CliRunner._cleanup_temp_files did not remove temp prompt file"
+finally:
+    _runner.sys.platform = _orig_plat
+    if _tmp_prompt_file and os.path.exists(_tmp_prompt_file):
+        os.remove(_tmp_prompt_file)
+
 # Protocol 0 vague prompt gating
 from qgis_copilot import prompts as _prompts
 assert skills.REGISTRY.is_vague_request("make city map yogyakarta around malioboro") is True

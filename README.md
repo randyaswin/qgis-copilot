@@ -2,7 +2,7 @@
 
 [![QGIS Version](https://img.shields.io/badge/QGIS-3.34+-589632.svg?logo=qgis&logoColor=white)](https://qgis.org/)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL_v3+-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
-[![Version](https://img.shields.io/badge/version-1.1.6-orange.svg)](https://github.com/randyaswin/qgis-copilot/releases)
+[![Version](https://img.shields.io/badge/version-1.1.9-orange.svg)](https://github.com/randyaswin/qgis-copilot/releases)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Protocol: MCP](https://img.shields.io/badge/Protocol-MCP-8A2BE2.svg)](https://modelcontextprotocol.io/)
 
@@ -128,6 +128,13 @@ Restart QGIS and enable **QGIS Copilot** in the Plugins menu.
    pip install duckdb
    ```
    *(DuckDB is auto-detected. If missing, the plugin falls back to standard QGIS vector/raster data sources).*
+3. **MCP Server Registration & Windows Notes:**
+   * Click **⚙ Settings ➔ ⚡ Register MCP with CLI (qgis_copilot)** once for your selected AI CLI.
+   * By default, QGIS Copilot registers under the unique extension-based name `qgis_copilot` so it never collides with existing generic `qgis` / `qgis-mcp` servers. You can customize it anytime under **⚙ Settings ➔ 🏷️ MCP Server Name...**.
+   * On **Windows (OSGeo4W)**, `mcp_bridge.py` runs outside QGIS's environment using only Python's standard library, so registration automatically prefers a standalone system Python interpreter over `OSGeo4W\bin\python3.exe`. Ensure a standard Python 3 interpreter is installed if registration warns that the QGIS Python cannot run standalone.
+4. **Security & Tool Permissions:**
+   * **Auto-approve Tool Calls (ON by default):** Passes autonomous approval flags (e.g., `--dangerously-skip-permissions` / `--yolo`), allowing the AI CLI to run both QGIS MCP tools and built-in shell/file tools without prompting.
+   * **Auto-approve Tool Calls (OFF):** Restricts Claude Code to the configured QGIS MCP server (`--allowedTools mcp__<server_name>`) and explicitly blocks local shell/file tools (`--disallowedTools Bash,PowerShell,Read,Edit,Write,MultiEdit,Glob,Grep`) so user-level CLI permission rules cannot read sensitive local files (such as QGIS profile `QGIS3.ini` / `qgis-auth.db` connection credentials).
 
 ---
 
