@@ -4,7 +4,7 @@ qgisMinimumVersion=3.34
 qgisMaximumVersion=4.99
 description=Autonomous AI cartography and spatial analysis copilot driven via Model Context Protocol (MCP) and AI CLIs.
 about=Connects QGIS to autonomous AI agents (Google Antigravity agy, Claude Code, Gemini CLI, OpenAI Codex) via the Model Context Protocol (MCP). Features 72 deep QGIS tools (STAC, COG streaming, Overture Maps DuckDB spatial SQL, 440+ Processing algorithms, cartographic styling, sampling grid classification, GCP Helmert georeferencing, vector graphic/QR generation, alpha-numeric reference grids, and themed + A3 folded booklet print layouts) paired with 61 GIS domain skills.
-version=1.1.9
+version=1.1.10
 author=M. Randy Aswin
 email=mrandyaswin@gmail.com
 homepage=https://github.com/randyaswin/qgis-copilot
@@ -16,7 +16,12 @@ experimental=False
 deprecated=False
 has_processing_provider=False
 icon=icon.svg
-changelog=1.1.9:
+changelog=1.1.10:
+    - Full QGIS 4.x / Qt6 support (#3): verified against QGIS 4.4.0-Auckland (Qt 6.10.2) and QGIS 3.44.14-Solothurn (Qt 5.15.18) with zero pyqgis4-checker findings.
+    - Updated legend auto-update handling via _set_legend_auto_update() using QGIS 4+ LegendSyncMode with QGIS 3.x fallback, non-deprecated bandStatistics() calls, centralized _MM layout units, and dynamic QGIS User-Agent in add_basemap().
+    - Added _PluginLogger.debug() to prevent AttributeError in the PMTiles fallback path when duckdb is absent.
+    - Updated README.md with QGIS4 profile installation paths, metadata validation in scripts/package_plugin.py (rejecting deprecated supportsQt6), and expanded Qt5/Qt6 GUI & raster checks in tests/smoke_test.py.
+1.1.9:
     - Windows & Claude Code fixes (#1): write long prompts to a temp file via --append-system-prompt-file (Claude Code) and --message-file (Aider) on Windows to avoid CreateProcess/cmd.exe command-line length limits, with automatic cleanup in CliRunner.
     - Configurable & collision-free MCP server name: default MCP server name changed to extension identifier 'qgis_copilot' (customizable in Settings -> MCP Server Name), aligned across registration, --allowedTools / --allowed-mcp-server-names, and stream-json tool filtering.
     - Standalone Python discovery for MCP registration: added paths.get_standalone_python_executable() so mcp_bridge.py prefers a system/standalone Python interpreter instead of OSGeo4W/bin/python3.exe outside QGIS.
