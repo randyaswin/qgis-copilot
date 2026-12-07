@@ -79,7 +79,7 @@ jobs:
 
             ### 📥 Installation in QGIS
             1. Download **`qgis_copilot.zip`** from the assets below.
-            2. Open **QGIS** (v3.34 or newer).
+            2. Open **QGIS** (v3.34+ or v4.x).
             3. In the menu bar, open **Plugins** → **Manage and Install Plugins...**.
             4. In the left sidebar, click **Install from ZIP**.
             5. Browse to the downloaded `qgis_copilot.zip` and click **Install Plugin**.

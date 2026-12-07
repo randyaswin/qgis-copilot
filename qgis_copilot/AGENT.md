@@ -279,7 +279,7 @@ Rules:
 - Stability & Layer Preservation (NEVER wipe the active project):
   * Once layers are loaded, NEVER call `QgsProject.instance().clear()`, `p.removeAllMapLayers()`, or reset the project canvas in `exec_pyqgis`. Always modify existing layers in-place (`update_layer`, `style_*`, `remove_layer(specific_name)`).
   * Never reset the project CRS back to EPSG:4326/3857 after UTM layers are loaded.
-  * In layouts, do NOT create north arrows using `QgsLayoutNorthArrowHandlerStandard` (which does not exist in QGIS 3.x). Always use `add_layout_north_arrow(layout=...)` or `QgsLayoutItemPicture` with SVG path `:/images/north_arrows/...`.
+  * In layouts, do NOT create north arrows using `QgsLayoutNorthArrowHandlerStandard` (which does not exist in QGIS 3.x/4.x). Always use `add_layout_north_arrow(layout=...)` or `QgsLayoutItemPicture` with SVG path `:/images/north_arrows/...`.
   * In layouts, `QgsLayoutItemShape` uses `it.symbol().setColor(QColor(...))` or `it.setSymbol(...)`, not `it.setFillColor(...)`. Prefer `add_layout_shape(layout=..., fill=...)`.
   * For bar charts in layouts, always use `add_layout_infographic_chart(layout, x, y, w, h, title, data)` which renders proportional nested table bars. Never hardcode divs with `width: %` in custom HTML labels.
 - Desktop Process Safety & No Rogue Spawning:

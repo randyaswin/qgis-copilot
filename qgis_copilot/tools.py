@@ -45,10 +45,12 @@ from qgis.core import (
     QgsPrintLayout, QgsLayoutItemMap, QgsLayoutItemLabel, QgsLayoutItemLegend,
     QgsLayoutItemScaleBar, QgsLayoutItemPicture, QgsLayoutPoint, QgsLayoutSize,
     QgsLayoutMeasurement, QgsUnitTypes, QgsLayoutItemPage, QgsLayoutExporter,
-    QgsSingleBandPseudoColorRenderer, QgsColorRampShader, QgsRasterShader, QgsRasterBandStats, QgsWkbTypes,
+    QgsSingleBandPseudoColorRenderer, QgsColorRampShader, QgsRasterShader, QgsWkbTypes,
     QgsGeometry, QgsPointXY, QgsFeature, QgsMessageLog, QgsProcessingFeedback,
 )
 from qgis.PyQt.QtCore import QMetaType
+
+_MM = Qgis.LayoutUnit.Millimeters if hasattr(Qgis, "LayoutUnit") else QgsUnitTypes.LayoutUnit.LayoutMillimeters
 
 # QGIS API compatibility monkey-patches for renderer symbol setters
 if hasattr(QgsCategorizedSymbolRenderer, "setSourceSymbol") and not hasattr(QgsCategorizedSymbolRenderer, "setSymbol"):
@@ -70,6 +72,9 @@ class _PluginLogger:
             QgsMessageLog.logMessage(text, "AI Agent", level_qgis)
         except Exception:  # nosec B110
             pass
+
+    def debug(self, msg):
+        _PY_LOGGER.debug(str(msg))
 
     def info(self, msg):
         self._log(msg, logging.INFO, Qgis.MessageLevel.Info if hasattr(Qgis, "MessageLevel") else 0)
@@ -1610,7 +1615,8 @@ def add_basemap(preset="esri_light", url=None, name=None, **kwargs):
         layer_name = name or "Basemap"
         zmax = 19
 
-    uri = f"type=xyz&url={target_url}&zmax={zmax}&zmin=0&http-header:User-Agent=Mozilla/5.0%20(Windows%20NT%2010.0;%20Win64;%20x64)%20QGIS/3.44"
+    qgis_ver = Qgis.version().split("-")[0]
+    uri = f"type=xyz&url={target_url}&zmax={zmax}&zmin=0&http-header:User-Agent=Mozilla/5.0%20(Windows%20NT%2010.0;%20Win64;%20x64)%20QGIS/{qgis_ver}"
     lyr = QgsRasterLayer(uri, layer_name, "wms")
     if not lyr.isValid():
         raise ValueError(f"Basemap failed to load from {target_url}")
@@ -1841,7 +1847,7 @@ def _raster_detail(lyr, sample):
     dp = lyr.dataProvider()
     bands = []
     for b in range(1, lyr.bandCount() + 1):
-        st = dp.bandStatistics(b, QgsRasterBandStats.Stats.All, lyr.extent(), sample or 250000)
+        st = dp.bandStatistics(b, extent=lyr.extent(), sampleSize=sample or 250000)
         info = {"band": b, "name": lyr.bandName(b), "description": dp.generateBandName(b),
                 "data_type": int(dp.dataType(b)), "nodata": dp.sourceNoDataValue(b) if dp.sourceHasNoDataValue(b) else None,
                 "min": st.minimumValue, "max": st.maximumValue, "mean": st.mean, "stdev": st.stdDev}
@@ -2500,7 +2506,7 @@ def style_graduated(layer, field=None, classes=5, method="jenks", ramp="YlOrRd",
        "invert_ramp": S("boolean", ""), "classes": S("integer", "default 7")})
 def style_raster(layer, band=1, ramp="Spectral", invert_ramp=False, classes=7):
     lyr = _layer(layer)
-    st = lyr.dataProvider().bandStatistics(int(band), QgsRasterBandStats.Stats.Min | QgsRasterBandStats.Stats.Max)
+    st = lyr.dataProvider().bandStatistics(int(band))
     r = _ramp(ramp)
     if invert_ramp:
         r.invert()
@@ -3096,6 +3102,15 @@ def _compute_project_kpis(p) -> dict:
     }
 
 
+def _set_legend_auto_update(leg, enabled):
+    """Toggle legend auto-update using QGIS 4+ LegendSyncMode with QGIS 3 fallback."""
+    if hasattr(leg, "setSyncMode") and hasattr(Qgis, "LegendSyncMode"):
+        mode = Qgis.LegendSyncMode.AllProjectLayers if enabled else Qgis.LegendSyncMode.Manual
+        leg.setSyncMode(mode)
+    else:
+        leg.setAutoUpdateModel(bool(enabled))
+
+
 def _configure_clean_legend(
     leg,
     mp,
@@ -3114,7 +3129,7 @@ def _configure_clean_legend(
 
     leg.setLinkedMap(mp)
     leg.setTitle(title or "")
-    leg.setAutoUpdateModel(False)
+    _set_legend_auto_update(leg, False)
     skip_terms = (
         "esri", "osm", "carto", "basemap", "hillshade", "xyz", "canvas",
         "satellite", "terrain", "google", "bing", "stamen", "opentopomap",
@@ -3133,7 +3148,7 @@ def _configure_clean_legend(
             if parent is not None:
                 parent.removeChildNode(ch)
     if len(root.findLayers()) == 0 and orig_children:
-        leg.setAutoUpdateModel(True)
+        _set_legend_auto_update(leg, True)
     else:
         for ch in list(root.findLayers()):
             lyr = ch.layer() if hasattr(ch, "layer") else None
@@ -3185,9 +3200,9 @@ def _add_layout_card_shape(lay, x, y, w, h, fill="#ffffff", stroke="#cbd5e1", st
     """Draw a real vector rounded-rectangle card so Qt ModeHtml borders aren't dropped."""
     from qgis.core import (
         QgsLayoutItemShape, QgsFillSymbol, QgsLayoutPoint, QgsLayoutSize,
-        QgsLayoutMeasurement, QgsUnitTypes, Qgis,
+        QgsLayoutMeasurement,
     )
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
     shp = QgsLayoutItemShape(lay)
     shp.setShapeType(QgsLayoutItemShape.Shape.Rectangle)
     if radius_mm and radius_mm > 0:
@@ -3231,7 +3246,7 @@ def create_layout(name="Map", title="", subtitle="", credits="", page_size="A4",
     page = lay.pageCollection().page(0)
     page.setPageSize(page_size, ori)
     W, H = page.pageSize().width(), page.pageSize().height()
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
     m = 10
     top = m + (18 if title else 0) + (8 if subtitle else 0)
     side = 70 if legend and orientation == "landscape" else 0
@@ -3338,7 +3353,7 @@ def create_layout(name="Map", title="", subtitle="", credits="", page_size="A4",
         lg.setLinkedMap(mp)
         lay.addLayoutItem(lg)
         if legend_layers:
-            lg.setAutoUpdateModel(False)
+            _set_legend_auto_update(lg, False)
             root = lg.model().rootGroup()
             keep = {_layer(x).id() for x in legend_layers}
             for n in list(root.findLayers()):
@@ -3483,7 +3498,7 @@ def add_layout_inset_map(layout=None, x=0, y=0, width=50, height=50, extent_laye
                          title="", show_overview_on_main=True, grid=False, **kwargs):
     target = layout or kwargs.get("layout_name") or kwargs.get("name")
     lay = _get_layout(target)
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
     p = QgsProject.instance()
 
     # Find main map
@@ -3561,7 +3576,7 @@ def add_layout_infographic_chart(layout=None, x=0, y=0, width=80, height=50, tit
     import html as _html
     target = layout or kwargs.get("layout_name") or kwargs.get("name")
     lay = _get_layout(target)
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
 
     # Normalize data
     items = []
@@ -3629,7 +3644,7 @@ def add_layout_gradient_legend(layout=None, x=0, y=0, width=55, height=18, title
     import html as _html
     target = layout or kwargs.get("layout_name") or kwargs.get("name")
     lay = _get_layout(target)
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
 
     r = _ramp(ramp)
     steps = 9
@@ -3670,7 +3685,7 @@ def add_layout_callout_box(layout=None, x=0, y=0, width=50, height=15, title="",
     import html as _html
     target = layout or kwargs.get("layout_name") or kwargs.get("name")
     lay = _get_layout(target)
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
 
     badge_html = (
         f"<span style='display: inline-block; background: #1a237e; color: #ffffff; width: 13px; height: 13px; "
@@ -3822,7 +3837,7 @@ def create_styled_layout(name="Map", style_theme="planning_official", title="", 
     page = lay.pageCollection().page(0)
     page.setPageSize(eff_page_size, ori)
     W, H = page.pageSize().width(), page.pageSize().height()
-    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters if hasattr(QgsUnitTypes, "LayoutUnit") else Qgis.LayoutUnit.Millimeters
+    mm = _MM
 
     is_landscape_masterplan = th in ("landscape_masterplan", "landscape_plan", "site_plan", "master_plan_landscape", "watercolor_plan", "eco_park", "landscape")
     is_planning = not is_landscape_masterplan and th in ("planning_official", "tata_ruang", "master_plan", "urban_planning", "zoning", "planning", "official")

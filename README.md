@@ -1,6 +1,6 @@
 # QGIS Copilot
 
-[![QGIS Version](https://img.shields.io/badge/QGIS-3.34+-589632.svg?logo=qgis&logoColor=white)](https://qgis.org/)
+[![QGIS Version](https://img.shields.io/badge/QGIS-3.34%2B%20%7C%204.x-589632.svg?logo=qgis&logoColor=white)](https://qgis.org/)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL_v3+-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![Version](https://img.shields.io/badge/version-1.1.9-orange.svg)](https://github.com/randyaswin/qgis-copilot/releases)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -93,21 +93,30 @@ Layouts adapt to your domain theme. The agent never forces generic templates on 
 4. Activate the plugin: check **QGIS Copilot** in the plugin list.
 
 ### Option B: Manual Installation via Git
-Clone this repository directly into your QGIS 3 Python plugins directory (symlink or copy `qgis_copilot/`):
+Clone this repository directly into your QGIS Python plugins directory (symlink or copy `qgis_copilot/`). Note that **QGIS 4.x** uses `QGIS4/profiles/default/...` while **QGIS 3.x** uses `QGIS3/profiles/default/...`:
 
 * **Linux**:
   ```bash
   git clone https://github.com/randyaswin/qgis-copilot.git /tmp/qgis-copilot
+  # QGIS 4.x:
+  ln -s /tmp/qgis-copilot/qgis_copilot ~/.local/share/QGIS/QGIS4/profiles/default/python/plugins/qgis_copilot
+  # QGIS 3.x:
   ln -s /tmp/qgis-copilot/qgis_copilot ~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/qgis_copilot
   ```
 * **macOS**:
   ```bash
   git clone https://github.com/randyaswin/qgis-copilot.git /tmp/qgis-copilot
+  # QGIS 4.x:
+  ln -s /tmp/qgis-copilot/qgis_copilot ~/Library/Application\ Support/QGIS/QGIS4/profiles/default/python/plugins/qgis_copilot
+  # QGIS 3.x:
   ln -s /tmp/qgis-copilot/qgis_copilot ~/Library/Application\ Support/QGIS/QGIS3/profiles/default/python/plugins/qgis_copilot
   ```
 * **Windows (PowerShell)**:
   ```powershell
   git clone https://github.com/randyaswin/qgis-copilot.git "$env:TEMP\qgis-copilot"
+  # QGIS 4.x:
+  Copy-Item -Recurse "$env:TEMP\qgis-copilot\qgis_copilot" "$env:APPDATA\QGIS\QGIS4\profiles\default\python\plugins\qgis_copilot"
+  # QGIS 3.x:
   Copy-Item -Recurse "$env:TEMP\qgis-copilot\qgis_copilot" "$env:APPDATA\QGIS\QGIS3\profiles\default\python\plugins\qgis_copilot"
   ```
 
@@ -134,7 +143,7 @@ Restart QGIS and enable **QGIS Copilot** in the Plugins menu.
    * On **Windows (OSGeo4W)**, `mcp_bridge.py` runs outside QGIS's environment using only Python's standard library, so registration automatically prefers a standalone system Python interpreter over `OSGeo4W\bin\python3.exe`. Ensure a standard Python 3 interpreter is installed if registration warns that the QGIS Python cannot run standalone.
 4. **Security & Tool Permissions:**
    * **Auto-approve Tool Calls (ON by default):** Passes autonomous approval flags (e.g., `--dangerously-skip-permissions` / `--yolo`), allowing the AI CLI to run both QGIS MCP tools and built-in shell/file tools without prompting.
-   * **Auto-approve Tool Calls (OFF):** Restricts Claude Code to the configured QGIS MCP server (`--allowedTools mcp__<server_name>`) and explicitly blocks local shell/file tools (`--disallowedTools Bash,PowerShell,Read,Edit,Write,MultiEdit,Glob,Grep`) so user-level CLI permission rules cannot read sensitive local files (such as QGIS profile `QGIS3.ini` / `qgis-auth.db` connection credentials).
+   * **Auto-approve Tool Calls (OFF):** Restricts Claude Code to the configured QGIS MCP server (`--allowedTools mcp__<server_name>`) and explicitly blocks local shell/file tools (`--disallowedTools Bash,PowerShell,Read,Edit,Write,MultiEdit,Glob,Grep`) so user-level CLI permission rules cannot read sensitive local files (such as QGIS profile `QGIS3.ini` / `QGIS4.ini` / `qgis-auth.db` connection credentials).
 
 ---
 

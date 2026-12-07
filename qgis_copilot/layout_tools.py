@@ -21,11 +21,14 @@ from qgis.core import (
     QgsSimpleMarkerSymbolLayer, QgsSvgMarkerSymbolLayer, QgsVectorLayer, QgsFeature, QgsGeometry,
     QgsPointXY, QgsField, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsRectangle,
     QgsSingleSymbolRenderer, QgsPalLayerSettings, QgsVectorLayerSimpleLabeling, QgsLegendStyle,
-    QgsApplication, QgsUnitTypes,
+    QgsApplication,
 )
 from qgis.PyQt.QtCore import QMetaType
 
-from .tools import tool, S, LOGGER, _layer, _canvas, _safe_transform_extent, _is_valid_extent, _open_layout_window, _register_layout, _project_scratch_file
+from .tools import (
+    tool, S, LOGGER, _layer, _canvas, _safe_transform_extent, _is_valid_extent,
+    _open_layout_window, _register_layout, _project_scratch_file, _set_legend_auto_update,
+)
 
 MM = Qgis.LayoutUnit.Millimeters
 ALIGN_H = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
@@ -423,7 +426,7 @@ def add_layout_legend(layout=None, x=0, y=0, width=None, height=None, item_id=No
     lay.addLayoutItem(lg)
     lg.setLinkedMap(_map(lay, map_id))
     if layers:
-        lg.setAutoUpdateModel(False)
+        _set_legend_auto_update(lg, False)
         root = lg.model().rootGroup()
         root.clear()
         for n in layers:
@@ -436,18 +439,18 @@ def add_layout_legend(layout=None, x=0, y=0, width=None, height=None, item_id=No
     else:
         # Auto-exclude background basemaps, hillshades, and raw grayscale tiles
         skip_terms = ("esri", "osm", "carto", "basemap", "hillshade", "xyz", "canvas", "satellite", "terrain")
-        lg.setAutoUpdateModel(False)
+        _set_legend_auto_update(lg, False)
         root = lg.model().rootGroup()
         for ch in list(root.children()):
             low = ch.name().lower() if hasattr(ch, "name") else ""
             if any(st in low for st in skip_terms):
                 root.removeChildNode(ch)
         if len(root.children()) == 0:
-            lg.setAutoUpdateModel(True)
+            _set_legend_auto_update(lg, True)
             root = lg.model().rootGroup()
     if hide_layer_titles:
         from qgis.core import QgsLegendRenderer
-        lg.setAutoUpdateModel(False)
+        _set_legend_auto_update(lg, False)
         for node in root.findLayers():
             QgsLegendRenderer.setNodeLegendStyle(node, QgsLegendStyle.Style.Hidden)
         lg.updateLegend()
