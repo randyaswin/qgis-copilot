@@ -81,13 +81,19 @@ def validate_metadata(plugin_dir):
     version = general["version"].strip()
     name = general["name"].strip()
     min_ver = general["qgisMinimumVersion"].strip()
+    max_ver = general.get("qgisMaximumVersion", "").strip()
     author = general["author"].strip()
     email = general["email"].strip()
+
+    if "supportsQt6" in general:
+        sys.exit("❌ Error: metadata.txt must not contain deprecated 'supportsQt6'; use qgisMaximumVersion=4.99 instead.")
 
     print(f"✅ Metadata validated successfully:")
     print(f"   • Name:         {name}")
     print(f"   • Version:      {version}")
     print(f"   • QGIS Min Ver: {min_ver}")
+    if max_ver:
+        print(f"   • QGIS Max Ver: {max_ver}")
     print(f"   • Author:       {author} <{email}>")
     return version
 

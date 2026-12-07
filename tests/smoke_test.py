@@ -36,7 +36,8 @@ class Iface:
     def __init__(s):
         s.c = QgsMapCanvas(); s.v = QgsLayerTreeView()
         from qgis.core import QgsLayerTreeModel
-        s.v.setModel(QgsLayerTreeModel(QgsProject.instance().layerTreeRoot()))
+        s.m = QgsLayerTreeModel(QgsProject.instance().layerTreeRoot(), s.v)
+        s.v.setModel(s.m)
         from qgis.gui import QgsLayerTreeMapCanvasBridge
         s.b = QgsLayerTreeMapCanvasBridge(QgsProject.instance().layerTreeRoot(), s.c)
     def mapCanvas(s): return s.c
@@ -178,6 +179,7 @@ print(res["err"][-500:])
 srv.stop()
 
 # Expanded audit checks: LOGGER, layout_tools QgsLineSymbol, schemas, avoid_overlap, helmert RMSE, skills & dock summaries
+tools.LOGGER.debug("smoke test logger debug")
 tools.LOGGER.info("smoke test logger info")
 tools.LOGGER.warning("smoke test logger warning")
 
@@ -218,6 +220,10 @@ gres = T("georeference_raster", {
 })
 assert gres["gcp_count"] == 2 and "rmse_pixels" in gres and len(gres["gcp_residuals"]) == 2, f"Helmert RMSE check failed: {gres}"
 assert gres["rmse_pixels"] < 0.01, f"Expected near-zero Helmert 2-GCP residual, got {gres['rmse_pixels']}"
+_r_desc = T("describe_layer", {"layer": "synth_georef"})
+assert _r_desc["band_count"] == 1 and _r_desc["bands"][0]["min"] == 128.0, _r_desc
+_r_style = T("style_raster", {"layer": "synth_georef", "ramp": "Viridis", "classes": 4})
+assert _r_style["max"] > _r_style["min"], _r_style
 
 # Verify skills registry, keywords_id, vague request, and disabled persistence
 reg = skills.REGISTRY
@@ -496,17 +502,21 @@ _plc_cap = T("query_overture_maps", {
 assert _plc_cap["features"] == 150, _plc_cap
 T("remove_layer", {"layer": "malioboro_places_capped"})
 
-_t_flt = _t.monotonic()
-_flt_res = T("query_overture_maps", {
-    "theme": "buildings",
-    "bbox": [110.355, -7.808, 110.376, -7.780],
-    "filter_sql": "height IS NOT NULL",
-    "layer_name": "malioboro_tall",
-    "limit": 200,
-})
-_dt_flt = _t.monotonic() - _t_flt
-print(f"malioboro_tall (filter_sql) fetched {_flt_res['features']} features in {_dt_flt:.2f}s")
-assert _flt_res["features"] >= 2000 and _dt_flt < 10.0, (_flt_res, _dt_flt)
+try:
+    import duckdb as _duck_flt  # noqa: F401
+    _t_flt = _t.monotonic()
+    _flt_res = T("query_overture_maps", {
+        "theme": "buildings",
+        "bbox": [110.355, -7.808, 110.376, -7.780],
+        "filter_sql": "height IS NOT NULL",
+        "layer_name": "malioboro_tall",
+        "limit": 200,
+    })
+    _dt_flt = _t.monotonic() - _t_flt
+    print(f"malioboro_tall (filter_sql) fetched {_flt_res['features']} features in {_dt_flt:.2f}s")
+    assert _flt_res["features"] >= 2000 and _dt_flt < 10.0, (_flt_res, _dt_flt)
+except ImportError:
+    print("malioboro_tall (filter_sql) skipped (duckdb not installed)")
 
 # Verify DuckDB spatial pagination strips small trailing LIMIT when fetch_all=True & paginates all rows
 try:
@@ -836,8 +846,64 @@ srv3._active_sock = None
 print("tools count check:", len(tools.TOOLS))
 assert len(tools.TOOLS) == 72, f"Expected 72 tools, got {len(tools.TOOLS)}"
 
-# Clean up test temp dir cleanly
+# Qt5 / Qt6 GUI lifecycle check (AIAgentPlugin, AgentDock, dialogs, theme, eventFilter)
+from qgis.PyQt.QtCore import Qt as _Qt, QEvent as _QEvent
+from qgis.PyQt.QtGui import QKeyEvent as _QKeyEvent
+from qgis.PyQt.QtWidgets import QMainWindow as _QMainWindow
+from qgis_copilot import classFactory as _classFactory
+from qgis_copilot.session_dialog import SessionManagerDialog as _SessionDlg
+from qgis_copilot.skills_dialog import SkillsDialog as _SkillsDlg
+
+class _GuiIface(Iface):
+    def __init__(s):
+        super().__init__()
+        s.w = _QMainWindow()
+        s._docks = []
+        s._acts = []
+    def mainWindow(s): return s.w
+    def addDockWidget(s, area, dock_w): s.w.addDockWidget(area, dock_w); s._docks.append(dock_w)
+    def removeDockWidget(s, dock_w): s.w.removeDockWidget(dock_w)
+    def addToolBarIcon(s, act): s._acts.append(act)
+    def removeToolBarIcon(s, act): pass
+    def addPluginToMenu(s, menu, act): pass
+    def removePluginMenu(s, menu, act): pass
+    def messageBar(s):
+        class _MB:
+            def pushInfo(self, *a): pass
+            def pushWarning(self, *a): pass
+        return _MB()
+
+_orig_iface = qgis.utils.iface
+_gui_iface = _GuiIface()
+qgis.utils.iface = _gui_iface
+_plug = _classFactory(_gui_iface)
+_plug.initGui()
+assert _plug.dock is not None
+_plug.dock._set_theme_mode("dark")
+_plug.dock._set_theme_mode("light")
+_plug.dock._set_theme_mode("auto")
+_sd = _SessionDlg(_plug.dock.session_manager, _gui_iface.mainWindow())
+_sd._refresh_table()
+_sd.close()
+_skd = _SkillsDlg(_gui_iface.mainWindow())
+_skd._refresh_list()
+_skd.close()
+_ev = _QKeyEvent(_QEvent.Type.KeyPress, _Qt.Key.Key_Return, _Qt.KeyboardModifier.ControlModifier)
+_triggered = []
+_plug.dock._run = lambda: _triggered.append(True)
+assert _plug.dock.eventFilter(_plug.dock.prompt, _ev) is True and _triggered == [True]
+_plug.unload()
+_gui_iface.w.close()
+app.processEvents()
+qgis.utils.iface = _orig_iface
+
+# Clean up test temp dir and QGIS runtime cleanly (prevents Qt6 shutdown crash)
 QgsProject.instance().clear()
+tools._HEADLESS_CANVAS = None
+qgis.utils.iface = None
+del _gui_iface, _orig_iface
+app.processEvents()
 skills._rmtree_safe(out, ignore_errors=True)
+app.exitQgis()
 
 print("All smoke test assertions PASSED!")
